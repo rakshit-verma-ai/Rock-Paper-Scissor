@@ -52,15 +52,14 @@
   <h1>Rock Paper Scissors</h1>
 
   <section id="start-screen">
-    <p>Show a rock, paper, or scissors gesture to the camera.</p>
+    <p>Play using your Teachable Machine hand-gesture model.</p>
     <button id="start-button">Let's start!</button>
   </section>
 
   <section id="game-screen" class="hidden">
     <div id="webcam-container"></div>
-    <p id="status">Loading camera and model…</p>
-    <p id="choices"></p>
-    <p id="confidence"></p>
+    <p id="status">Loading model and camera…</p>
+    <button id="play-button" disabled>Play round</button>
   </section>
 
   <section id="result-screen" class="hidden">
@@ -70,22 +69,24 @@
   </section>
 
   <script>
+    // index.html is beside the my_model folder.
     const MODEL_URL = "./my_model/";
 
     const startScreen = document.getElementById("start-screen");
     const gameScreen = document.getElementById("game-screen");
     const resultScreen = document.getElementById("result-screen");
     const statusText = document.getElementById("status");
+    const playButton = document.getElementById("play-button");
     const resultText = document.getElementById("result");
-    const choicesText = document.getElementById("choices");
-    const confidenceText = document.getElementById("confidence");
+    const roundDetails = document.getElementById("round-details");
 
     let model;
     let webcam;
+    let cameraLoopStarted = false;
     let roundInProgress = false;
-    let animationStarted = false;
 
     document.getElementById("start-button").addEventListener("click", startGame);
+    playButton.addEventListener("click", playOneRound);
     document.getElementById("retry-button").addEventListener("click", retry);
 
     async function startGame() {
@@ -94,24 +95,23 @@
       statusText.textContent = "Loading model and camera…";
 
       try {
-        if (!model) {
-          model = await tmImage.load(
-            MODEL_URL + "model.json",
-            MODEL_URL + "metadata.json"
-          );
-        }
+        model = await tmImage.load(
+          MODEL_URL + "model.json",
+          MODEL_URL + "metadata.json"
+        );
 
-        if (!webcam) {
-          webcam = new tmImage.Webcam(320, 320, true);
-          await webcam.setup();
-          await webcam.play();
-          document.getElementById("webcam-container").appendChild(webcam.canvas);
-        }
+        webcam = new tmImage.Webcam(320, 320, true);
+        await webcam.setup();
+        await webcam.play();
+        document.getElementById("webcam-container").appendChild(webcam.canvas);
 
-        statusText.textContent = "Show your gesture and hold it steady!";
-        if (!animationStarted) {
-          animationStarted = true;
-          requestAnimationFrame(gameLoop);
+        statusText.textContent =
+          "When ready, press Play round and hold up your gesture.";
+        playButton.disabled = false;
+
+        if (!cameraLoopStarted) {
+          cameraLoopStarted = true;
+          updateCamera();
         }
       } catch (error) {
         console.error(error);
@@ -120,65 +120,78 @@
       }
     }
 
-    async function gameLoop() {
-      if (webcam) webcam.update();
-
-      if (webcam && !roundInProgress) {
-        roundInProgress = true;
-
-        try {
-          const predictions = await model.predict(webcam.canvas);
-          const best = predictions.reduce((a, b) =>
-            b.probability > a.probability ? b : a
-          );
-
-          const player = best.className.trim().toLowerCase();
-
-          if (best.probability >= 0.75 &&
-              ["rock", "paper", "scissors"].includes(player)) {
-            playRound(player, best.probability);
-          }
-        } catch (error) {
-          console.error(error);
-          statusText.textContent = "Prediction failed. Please try again.";
-        }
-
-        roundInProgress = false;
+    function updateCamera() {
+      if (webcam) {
+        webcam.update();
       }
-
-      requestAnimationFrame(gameLoop);
+      requestAnimationFrame(updateCamera);
     }
 
-    function playRound(player, confidence) {
-      const choices = ["rock", "paper", "scissors"];
-      const computer = choices[Math.floor(Math.random() * choices.length)];
+    async function playOneRound() {
+      if (roundInProgress) return;
 
-      let message;
-      if (player === computer) {
-        message = "It's a tie!";
-      } else if (
-        (player === "rock" && computer === "scissors") ||
-        (player === "paper" && computer === "rock") ||
-        (player === "scissors" && computer === "paper")
-      ) {
-        message = "You win!";
-      } else {
-        message = "Computer wins!";
+      roundInProgress = true;
+      playButton.disabled = true;
+      statusText.textContent = "Show your gesture…";
+
+      // Give a moment to make the gesture after pressing the button.
+      await new Promise(resolve => setTimeout(resolve, 1200));
+
+      try {
+        const predictions = await model.predict(webcam.canvas);
+        const best = predictions.reduce((a, b) =>
+          b.probability > a.probability ? b : a
+        );
+
+        const player = best.className.trim().toLowerCase();
+
+        if (
+          best.probability < 0.75 ||
+          !["rock", "paper", "scissors"].includes(player)
+        ) {
+          statusText.textContent =
+            "I couldn't clearly recognize that. Adjust your hand and try again.";
+          roundInProgress = false;
+          playButton.disabled = false;
+          return;
+        }
+
+        const computer = ["rock", "paper", "scissors"][
+          Math.floor(Math.random() * 3)
+        ];
+
+        if (player === computer) {
+          resultText.textContent = "It's a tie!";
+        } else if (
+          (player === "rock" && computer === "scissors") ||
+          (player === "paper" && computer === "rock") ||
+          (player === "scissors" && computer === "paper")
+        ) {
+          resultText.textContent = "You win!";
+        } else {
+          resultText.textContent = "Computer wins!";
+        }
+
+        roundDetails.textContent =
+          `You chose ${player}. Computer chose ${computer}.`;
+
+        gameScreen.classList.add("hidden");
+        resultScreen.classList.remove("hidden");
+      } catch (error) {
+        console.error(error);
+        statusText.textContent = "Prediction failed. Please try again.";
+        roundInProgress = false;
+        playButton.disabled = false;
       }
-
-      resultText.textContent = message;
-      document.getElementById("round-details").textContent =
-        `You chose ${player}. Computer chose ${computer}. ` +
-        `Gesture confidence: ${Math.round(confidence * 100)}%.`;
-
-      gameScreen.classList.add("hidden");
-      resultScreen.classList.remove("hidden");
     }
 
     function retry() {
+      roundInProgress = false;
       resultScreen.classList.add("hidden");
       gameScreen.classList.remove("hidden");
-      statusText.textContent = "Show your next gesture!";
+      statusText.textContent =
+        "When ready, press Play round and hold up your gesture.";
+      playButton.disabled = false;
     }
   </script>
 </body>
